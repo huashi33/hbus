@@ -18,12 +18,12 @@
 static int tpub(int delay,uint32_t msg_total){
   int r;
   int all_count = msg_total;
-  hnode_t n;
-  r = hnode_init(&n,TPUB_APPID);
+  hnode_t *n;
+  r = hnode_alloc(&n,TPUB_APPID);
   while (all_count--){
     // n.send_heartbeat();
     uint64_t now= hcommon_clock_now_ns();
-    r = hnode_publish(&n,TTOPIC_ID,&now,sizeof(now),0,0);
+    r = hnode_publish(n,TTOPIC_ID,&now,sizeof(now),0,0);
     // fprintf(stdout,"[%03d]pub\n",d.count);
     usleep(delay);
   }
@@ -56,9 +56,9 @@ static int tsub(int node_id,int count){
   int r;
   TPStatics_t tps;
   memset(&tps,0,sizeof tps);
-  hnode_t n;
-  r = hnode_init(&n,node_id);
-  r = hnode_subscribe(&n,TTOPIC_ID,tsub_handle,&tps);
+  hnode_t *n;
+  r = hnode_alloc(&n,node_id);
+  r = hnode_subscribe(n,TTOPIC_ID,tsub_handle,&tps);
 
   // int count = 10;
   while (count--){
@@ -73,14 +73,14 @@ static int tsub(int node_id,int count){
 
 static int treq(uint16_t node_id,uint16_t server_node_id,int count){
   int r;
-  hnode_t n;
-  r = hnode_init(&n,node_id);
+  hnode_t *n;
+  r = hnode_alloc(&n,node_id);
   // size_t size = (sizeof (hnode_status_t) )+100*sizeof(uint16_t);
   // hnode_status_t *status = (hnode_status_t *)malloc(size);
   uint64_t t1 = hcommon_clock_now_ns();
   hbuf_t req, res;
   hbuf_init(&res, 0);
-  r = hnode_request(&n,HBUS_NODE_STATUS,server_node_id,&req,&res,1000);
+  r = hnode_request(n,HBUS_NODE_STATUS,server_node_id,&req,&res,1000);
   uint64_t t = hcommon_clock_now_ns() - t1;
   double dt = t / 1e3;
   fprintf(stdout,"cost-0:%.3f us\n",dt);
@@ -88,7 +88,7 @@ static int treq(uint16_t node_id,uint16_t server_node_id,int count){
   t1 = hcommon_clock_now_ns();
   for(int i = 0;i<count;++i){
     hbuf_clear(&res);
-    r = hnode_request(&n,HBUS_NODE_STATUS,server_node_id,&req,&res,1000); 
+    r = hnode_request(n,HBUS_NODE_STATUS,server_node_id,&req,&res,1000); 
   }
   t = hcommon_clock_now_ns() - t1;
   dt = t / 1e3;

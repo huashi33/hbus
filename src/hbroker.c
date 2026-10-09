@@ -193,7 +193,7 @@ static void hb_send_status_req(hbusbroker_t* b){
     hmsg_t hm = {.magic = HBUS_MSG_MAGIC,
                 .msg_id = HBUS_NODE_STATUS,
                 .to = 0,//all
-                .align = 0,
+                .flags = 0,
                 .from = HBUS_APPID_BROKER,
                 .payload_size = 0};
     nng_msg_append(nmsg_heartbeat, &hm, sizeof hm);

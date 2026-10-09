@@ -5,13 +5,47 @@
 #include "hcore/hlog.h"
 #include "hcommon.h"
 #include "hmsg.h"
+#include "nng/nng.h"
 #include "nng/protocol/pubsub0/pub.h"
 #include "nng/protocol/pubsub0/sub.h"
 #include "nng/supplemental/util/platform.h"
+
+
+
+
+struct hnode_req_ctx_ {
+  uint32_t seq;
+  uint16_t status;  // 0 idle;1:wait;2:responded
+  uint16_t msg_id_replay;
+  hbuf_t* replay;
+
+  nng_mtx* mtx;
+  nng_cv* cv;
+};
+
+HIHASH_DEFINE(uint16_t, hnode_suber_t)
+HIHASH_DEFINE(uint32_t, uintptr_t)
+
+struct hnode_ {
+  uint16_t node_id;
+  nng_socket pub_sock;
+  nng_socket sub_sock;
+  nng_aio* sub_aio;
+  hatomic_uint32_t req_seq;
+  HIHASH_TYPEDEF(uint16_t, hnode_suber_t) *suber;
+  HIHASH_TYPEDEF(uint32_t, uintptr_t) *reqer;
+
+} ;
+
+
+
+
+
+
+
+
 #define HBUS_BROKER_PUB_URL "tcp://127.0.0.1:5555"
 #define HBUS_BROKER_SUB_URL "tcp://127.0.0.1:5556"
-// #define HBUS_BROKER_PUB_URL "ipc:///tmp/sub"
-// #define HBUS_BROKER_SUB_URL "ipc:///tmp/pub"
 
 static void hnode_print_suber(hnode_t* n) {
   fprintf(stdout, "hnode(%d) suber:\n", n->node_id);
@@ -40,7 +74,7 @@ static int hnode_on_status_req(const hmsg_t* hm, void* p) {
   hmsg_t hms = {.magic = HBUS_MSG_MAGIC,
                       .msg_id = HBUS_MSG_REPLY(HBUS_NODE_STATUS),
                       .to = hm->from,
-                      .align = 0,
+                      .flags = 0,
                       .from = n->node_id,
                       .seq = hm->seq};
 
@@ -159,33 +193,44 @@ static int hnode_req_ctx_fini(hnode_req_ctx_t* ctx){
   return 0;
 }
 
-int hnode_init(hnode_t* n, int node_id) {
+int hnode_alloc(hnode_t** n, int node_id) {
   printf("hnode ctor\n");
+  hnode_t *node = (hnode_t*)malloc(sizeof(hnode_t));
+  if(!node) {
+    fprintf(stderr, "hnode malloc error\n");
+    return 1;
+  }
+
+
   // init param
-  n->node_id = node_id;
-  hatomic_store(&n->req_seq, 0);
-  nng_aio_alloc(&n->sub_aio, hnode_on_subscrib_recv_cb, n);
-  HIHASH_INIT(n->suber);
-  HIHASH_INIT(n->reqer);
+  node->node_id = node_id;
+  hatomic_store(&node->req_seq, 0);
+  nng_aio_alloc(&node->sub_aio, hnode_on_subscrib_recv_cb, node);
+  HIHASH_INIT(node->suber);
+  HIHASH_INIT(node->reqer);
   // init sock
   int rv;
-  if ((rv = nng_sub0_open(&n->sub_sock)) != 0) {
+  if ((rv = nng_sub0_open(&node->sub_sock)) != 0) {
     fprintf(stderr, "sub open: %s\n", nng_strerror(rv));
   }
-  if ((rv = nng_pub0_open(&n->pub_sock)) != 0) {
+  if ((rv = nng_pub0_open(&node->pub_sock)) != 0) {
     fprintf(stderr, "pub open: %s\n", nng_strerror(rv));
   }
 
   // start recv
-  
-  return hnode_connect_broker(n);
+  rv = hnode_connect_broker(node);
+  *n = node;
+  return rv;
 }
-int hnode_fini(hnode_t* n) {
-  printf("hnode dtor\n");
-  HIHASH_FINI(n->suber);
-  HIHASH_FINI(n->reqer);
-  nng_close(n->pub_sock);
-  nng_close(n->sub_sock);
+int hnode_free(hnode_t* n) {
+  if(n){
+    printf("hnode dtor\n");
+    HIHASH_FINI(n->suber);
+    HIHASH_FINI(n->reqer);
+    nng_close(n->pub_sock);
+    nng_close(n->sub_sock);
+    free(n);
+  }
   return 0;
 }
 
@@ -197,7 +242,7 @@ int hnode_publish(hnode_t* n, uint16_t topic_id, const void* d, uint32_t s,
   hmsg_t hm = {.magic = HBUS_MSG_MAGIC,
                      .msg_id = topic_id,
                      .to = target_node_id,
-                     .align = 0,
+                     .flags = 0,
                      .from = n->node_id,
                      .seq = seq,
                      .payload_size = s};
@@ -222,7 +267,7 @@ int hnode_subscribe(hnode_t* n, uint16_t topic_id, hnode_subscrib_handler_t h, v
                 .msg_id = topic_id,
                 .to = 0,
                 .version = 0,
-                .align = 0};
+                .flags = 0};
   if (rv = nng_socket_set(n->sub_sock, NNG_OPT_SUB_SUBSCRIBE, &msg,
                           HBUS_MSG_PUBSUB_HEAD_SIZE)) {
     fprintf(stderr, "set subscribe: %s\n", nng_strerror(rv));
